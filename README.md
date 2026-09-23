@@ -12,15 +12,16 @@ PassShare implements a **zero-knowledge security model** where the server never 
 - **Zero-Knowledge Server**: Encryption keys never leave the client; server only stores encrypted ciphertext
 - **One-Time Access Links**: Each share link is destroyed immediately after a single access attempt
 - **Automatic Expiration**: All links expire after 24 hours using Redis TTL for guaranteed cleanup
-- **Rate Limiting**: Atomic rate limiting with separate counters per endpoint and IP validation
-- **CSRF Protection**: Origin validation on state-changing requests
-- **Input Validation**: Size limits and format validation on all inputs
-- **Secure Headers**: Comprehensive security headers including CSP, X-Frame-Options, and Referrer-Policy
-- **Edge Runtime**: API routes run on Vercel's Edge Runtime for enhanced performance and security
+- **Rate Limiting**: Atomic (single Redis round-trip) rate limiting with separate counters per endpoint; IPv6 clients are bucketed by /64 so address rotation can't bypass it
+- **CSRF Protection**: Fetch Metadata (`Sec-Fetch-Site`) and Origin validation on every API request
+- **Destructive Retrieval Is a POST**: Link previews, crawlers, and URL scanners can't burn a secret just by touching its URL
+- **Input Validation**: Byte-size limits enforced before request bodies are buffered, plus format validation on all inputs
+- **Secure Headers**: Per-request nonce-based Content Security Policy (`strict-dynamic`, no `unsafe-eval`), HSTS, X-Frame-Options, Referrer-Policy, Cross-Origin-Opener-Policy, and Cross-Origin-Resource-Policy
+- **Key Hygiene**: The encryption key is removed from the address bar as soon as the share page reads it (a visit the browser already recorded in its history can still hold the full link until the secret is retrieved — retrieve promptly, or open links in a private window)
 
 ### Encryption Process
 
-1. **Key Generation**: 256-bit AES key generated using `crypto.getRandomValues()`
+1. **Key Generation**: 256-bit AES-GCM key generated with `crypto.subtle.generateKey()`
 2. **IV Generation**: Unique 96-bit initialization vector for each encryption
 3. **AES-256-GCM Encryption**: Password encrypted with authenticated encryption
 4. **Secure Storage**: Only IV + ciphertext stored on server with 24-hour TTL
@@ -33,7 +34,7 @@ PassShare implements a **zero-knowledge security model** where the server never 
 - **Cryptographically Secure**: Uses `crypto.getRandomValues()` with rejection sampling for unbiased randomness
 - **Customizable Length**: 8-64 character passwords with flexible character sets
 - **Real-Time Strength Analysis**: Visual feedback on password complexity
-- **Copy to Clipboard**: One-click copying with fallback support
+- **Copy to Clipboard**: One-click copying; copied passwords are cleared from the clipboard after 60 seconds (best effort)
 
 ### Secure Sharing
 - **QR Code Generation**: Easy mobile sharing with embedded encryption keys
@@ -43,7 +44,7 @@ PassShare implements a **zero-knowledge security model** where the server never 
 
 ### User Experience
 - **Dark/Light Mode**: System-aware theme switching with manual override
-- **Accessibility**: WCAG compliant with keyboard navigation and screen reader support
+- **Accessibility**: Keyboard navigable, with labelled controls for screen readers
 - **Toast Notifications**: Real-time feedback for all user actions
 
 > JavaScript is required: encryption and decryption happen entirely in the
@@ -53,14 +54,16 @@ PassShare implements a **zero-knowledge security model** where the server never 
 
 See [`.env.example`](.env.example) for the full annotated list.
 
-Required for production deployment:
+Required — one complete Redis (Upstash REST) credential pair:
 
 ```env
-# Vercel KV Database Configuration
-KV_URL=redis://...
+# Injected by a migrated Vercel KV store or the "Upstash for Redis" integration
 KV_REST_API_URL=https://...
 KV_REST_API_TOKEN=...
-KV_REST_API_READ_ONLY_TOKEN=...
+
+# ...or, for a database created in the Upstash console:
+# UPSTASH_REDIS_REST_URL=https://...
+# UPSTASH_REDIS_REST_TOKEN=...
 ```
 
 Optional:
@@ -71,10 +74,14 @@ Optional:
 ALLOWED_ORIGINS=https://passshare.example.com
 ```
 
-> The rate limiter **fails closed**: if the KV variables are missing or the store
-> is unreachable, every request is rejected rather than silently unthrottled.
+> The API **fails closed**: if the Redis variables are missing or Redis is
+> unreachable, requests are rejected with `503` rather than served unthrottled.
 
 ## 🏗️ Local Development
+
+Requires **Node.js 24** (see `engines` in `package.json`). Sharing and retrieving
+need a Redis database: copy `.env.example` to `.env.local` and fill in the
+credentials (a free Upstash database works).
 
 ```bash
 # Install dependencies
@@ -89,6 +96,9 @@ npm run build
 # Start production server
 npm run start
 
+# Lint (not run by `npm run build` since Next.js 16)
+npm run lint
+
 # Type checking
 npm run type-check
 ```
@@ -96,9 +106,11 @@ npm run type-check
 ## 📦 Production Deployment
 
 1. **Deploy to Vercel**: Connect your GitHub repository to Vercel
-2. **Create KV Database**: Set up Vercel KV (Redis) in your project dashboard
-3. **Configure Environment Variables**: Add all required KV environment variables
+2. **Add Redis**: Install the **Upstash for Redis** integration from the Vercel Marketplace (an existing Vercel KV store has already been migrated to Upstash and keeps its `KV_REST_API_*` variables)
+3. **Configure Environment Variables**: Make sure one Redis credential pair is set (see above)
 4. **Verify Deployment**: Test password generation and sharing functionality
+
+**Browser support**: current versions of Chrome, Edge, Firefox, and Safari (Safari 16.4+, Chrome 111+, Firefox 128+).
 
 ## 🔍 Security Considerations
 

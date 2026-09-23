@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { retrieveAndDeleteSecret, checkRateLimit } from '@/lib/kv';
+import { retrieveAndDeleteSecret } from '@/lib/kv';
+import { errorResponse, guardRequest } from '@/lib/request';
 import { secretIdSchema } from '@/lib/schemas';
-import { getClientIP, validateOrigin } from '@/lib/utils';
-
-export const runtime = 'edge';
 
 const RATE_LIMIT = 20;
-const RATE_WINDOW = 60;
+const RATE_WINDOW_SECONDS = 60;
 
 /**
  * POST, not GET: retrieval is destructive (atomic GETDEL — the secret is gone
@@ -20,61 +18,36 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    // Defense in depth: reject cross-origin calls so a hostile page can't burn
-    // a victim's secret via a form/fetch if it learns the id.
-    const originError = validateOrigin(request);
-    if (originError) {
-      return NextResponse.json({ error: originError }, { status: 403 });
-    }
-
     const { id } = await params;
 
-    // Validate ID format before rate limiting to avoid wasting quota
-    const validationResult = secretIdSchema.safeParse(id);
-    if (!validationResult.success) {
+    // Validate the id before rate limiting, so malformed ids don't use quota.
+    const parsedId = secretIdSchema.safeParse(id);
+    if (!parsedId.success) {
       return NextResponse.json({ error: 'Invalid secret ID format' }, { status: 400 });
     }
-    const secretId = validationResult.data;
 
-    const clientIP = getClientIP(request);
-    const rateLimit = await checkRateLimit(clientIP, 'retrieve', RATE_LIMIT, RATE_WINDOW);
+    const guard = await guardRequest(request, 'retrieve', RATE_LIMIT, RATE_WINDOW_SECONDS);
+    if (guard.response) return guard.response;
 
-    const rateLimitHeaders = {
-      'X-RateLimit-Limit': RATE_LIMIT.toString(),
-      'X-RateLimit-Remaining': rateLimit.remaining.toString(),
-      'X-RateLimit-Reset': rateLimit.resetTime.toString(),
-    };
-
-    if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: 'Rate limit exceeded. Please try again later.', resetTime: rateLimit.resetTime },
-        { status: 429, headers: rateLimitHeaders }
-      );
-    }
-
-    const secretData = await retrieveAndDeleteSecret(secretId);
-
-    if (!secretData) {
+    const encryptedData = await retrieveAndDeleteSecret(parsedId.data);
+    if (!encryptedData) {
       return NextResponse.json(
         { error: 'Secret not found or already accessed' },
-        { status: 404, headers: rateLimitHeaders }
+        { status: 404, headers: guard.headers }
       );
     }
 
     return NextResponse.json(
-      { encryptedData: secretData.encryptedData, createdAt: secretData.createdAt },
+      { encryptedData },
       {
         headers: {
-          ...rateLimitHeaders,
+          ...guard.headers,
           'Cache-Control': 'no-store, no-cache, must-revalidate, private',
           'Pragma': 'no-cache',
-        }
+        },
       }
     );
   } catch (error) {
-    if (process.env.NODE_ENV === 'development') {
-      console.error('Error retrieving secret:', error);
-    }
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return errorResponse('api/retrieve', error);
   }
 }

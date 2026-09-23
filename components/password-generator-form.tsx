@@ -6,9 +6,11 @@ import {
   generateSecurePassword,
   calculatePasswordStrength,
   DEFAULT_PASSWORD_OPTIONS,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
   type PasswordOptions
 } from "@/lib/password-generator"
-import { MAX_PLAINTEXT_LENGTH } from "@/lib/schemas"
+import { MAX_PLAINTEXT_BYTES } from "@/lib/constants"
 import { copyToClipboard } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -17,54 +19,73 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { useToast } from "@/components/ui/use-toast"
 
+const CHARACTER_TYPES = [
+  ["Uppercase (A-Z)", "includeUppercase"],
+  ["Lowercase (a-z)", "includeLowercase"],
+  ["Numbers (0-9)", "includeNumbers"],
+  ["Symbols (!@#$...)", "includeSymbols"],
+] as const
+
+/** Mirrors a typed password in the options, keeping the length within the slider's range. */
+function optionsFromPassword(password: string): PasswordOptions {
+  return {
+    length: Math.min(MAX_PASSWORD_LENGTH, Math.max(MIN_PASSWORD_LENGTH, password.length)),
+    includeUppercase: /[A-Z]/.test(password),
+    includeLowercase: /[a-z]/.test(password),
+    includeNumbers: /[0-9]/.test(password),
+    includeSymbols: /[^a-zA-Z0-9]/.test(password),
+  }
+}
+
 interface PasswordGeneratorFormProps {
-  onShare: (password: string) => void
+  onShare: (password: string) => Promise<void>
 }
 
 export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
   const [options, setOptions] = React.useState<PasswordOptions>(DEFAULT_PASSWORD_OPTIONS)
   const [password, setPassword] = React.useState<string>("")
-  const [isGenerating, setIsGenerating] = React.useState(false)
-  const [isManuallyEditing, setIsManuallyEditing] = React.useState(false)
   const [isRevealed, setIsRevealed] = React.useState(false)
+  const [isSharing, setIsSharing] = React.useState(false)
   const { toast } = useToast()
+  const id = React.useId()
 
   const strength = React.useMemo(() => {
     return password ? calculatePasswordStrength(password) : null
   }, [password])
 
-  const updateOptionsFromPassword = React.useCallback((pwd: string) => {
-    if (!pwd) return
-    setOptions(prev => ({
-      ...prev,
-      length: pwd.length,
-      includeUppercase: /[A-Z]/.test(pwd),
-      includeLowercase: /[a-z]/.test(pwd),
-      includeNumbers: /[0-9]/.test(pwd),
-      includeSymbols: /[^a-zA-Z0-9]/.test(pwd)
-    }))
-  }, [])
+  // The share limit is in UTF-8 bytes: emoji and non-Latin characters take several.
+  const byteLength = React.useMemo(() => new TextEncoder().encode(password).length, [password])
+  const isOverLimit = byteLength > MAX_PLAINTEXT_BYTES
 
-  const generatePassword = React.useCallback(() => {
-    setIsGenerating(true)
-    setIsManuallyEditing(false)
+  const regenerate = React.useCallback((opts: PasswordOptions) => {
     try {
-      setPassword(generateSecurePassword(options))
+      setPassword(generateSecurePassword(opts))
     } catch {
       toast({
         title: "Error",
         description: "Failed to generate password. Please check your options.",
         variant: "destructive",
       })
-    } finally {
-      setIsGenerating(false)
     }
-  }, [options, toast])
+  }, [toast])
+
+  // The first password is generated after hydration, never during render:
+  // rendering it on the server would put a password into the HTML response.
+  React.useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- client-only initial value; see above
+    regenerate(DEFAULT_PASSWORD_OPTIONS)
+  }, [regenerate])
+
+  const updateOptions = (patch: Partial<PasswordOptions>) => {
+    const next = { ...options, ...patch }
+    setOptions(next)
+    regenerate(next)
+  }
 
   const handlePasswordChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setIsManuallyEditing(true)
-    setPassword(e.target.value)
-    updateOptionsFromPassword(e.target.value)
+    const value = e.target.value
+    setPassword(value)
+    if (value) setOptions(optionsFromPassword(value))
   }
 
   const handleCopyPassword = async () => {
@@ -77,26 +98,17 @@ export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
     })
   }
 
-  const handleShare = () => {
-    if (!password) return
-    if (password.length > MAX_PLAINTEXT_LENGTH) {
-      toast({
-        title: "Error",
-        description: `Password exceeds maximum length of ${MAX_PLAINTEXT_LENGTH} characters.`,
-        variant: "destructive",
-      })
-      return
+  const handleShare = async () => {
+    if (!password || isOverLimit || isSharing) return
+    setIsSharing(true)
+    try {
+      await onShare(password)
+    } finally {
+      setIsSharing(false)
     }
-    onShare(password)
   }
 
-  React.useEffect(() => {
-    if (!isManuallyEditing) {
-      generatePassword()
-    }
-  }, [generatePassword, isManuallyEditing])
-
-  const isOverLimit = password.length > MAX_PLAINTEXT_LENGTH
+  const enabledTypes = CHARACTER_TYPES.filter(([, key]) => options[key]).length
 
   return (
     <Card className="w-full max-w-2xl">
@@ -109,21 +121,22 @@ export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
       <CardContent className="space-y-6">
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-sm font-medium">Generated Password</label>
+            <label htmlFor={`${id}-password`} className="text-sm font-medium">Generated Password</label>
             {password.length > 0 && (
               <span className={`text-xs ${isOverLimit ? 'text-destructive' : 'text-muted-foreground'}`}>
-                {password.length.toLocaleString()}/{MAX_PLAINTEXT_LENGTH.toLocaleString()}
+                {byteLength.toLocaleString()} / {MAX_PLAINTEXT_BYTES.toLocaleString()} bytes
               </span>
             )}
           </div>
           <div className="flex gap-2">
             <Input
+              id={`${id}-password`}
               type={isRevealed ? "text" : "password"}
               value={password}
               className={`font-mono text-sm ${isOverLimit ? 'border-destructive' : ''}`}
               placeholder="Generate a password or type your own"
               onChange={handlePasswordChange}
-              maxLength={MAX_PLAINTEXT_LENGTH + 100}
+              maxLength={MAX_PLAINTEXT_BYTES + 100}
               spellCheck={false}
               autoComplete="off"
               autoCorrect="off"
@@ -136,6 +149,7 @@ export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
               size="icon"
               onClick={() => setIsRevealed(!isRevealed)}
               title={isRevealed ? "Hide password" : "Show password"}
+              aria-label={isRevealed ? "Hide password" : "Show password"}
             >
               {isRevealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </Button>
@@ -145,17 +159,18 @@ export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
               onClick={handleCopyPassword}
               disabled={!password}
               title="Copy password"
+              aria-label="Copy password"
             >
               <Copy className="h-4 w-4" />
             </Button>
             <Button
               variant="outline"
               size="icon"
-              onClick={generatePassword}
-              disabled={isGenerating}
+              onClick={() => regenerate(options)}
               title="Generate new password"
+              aria-label="Generate new password"
             >
-              <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
+              <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
 
@@ -169,13 +184,13 @@ export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
               </div>
               <div className="w-full bg-secondary rounded-full h-2">
                 <div
-                  className={`h-2 rounded-full transition-all duration-300 progress-bar ${
+                  className={`h-2 rounded-full transition-all duration-300 ${
                     strength.score <= 1 ? 'bg-red-500' :
                     strength.score === 2 ? 'bg-orange-500' :
                     strength.score === 3 ? 'bg-yellow-500' :
                     'bg-green-500'
                   }`}
-                  style={{ '--progress-width': `${(strength.score / 4) * 100}%` } as React.CSSProperties}
+                  style={{ width: `${(strength.score / 4) * 100}%` }}
                 />
               </div>
               <div className="text-xs text-muted-foreground">
@@ -190,37 +205,30 @@ export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="text-sm">Length</label>
+              <span className="text-sm">Length</span>
               <span className="text-sm text-muted-foreground">{options.length}</span>
             </div>
             <Slider
+              aria-label="Password length"
               value={[options.length]}
-              onValueChange={(value) => {
-                setIsManuallyEditing(false)
-                setOptions(prev => ({ ...prev, length: value[0] }))
-              }}
-              min={8}
-              max={64}
+              onValueChange={([length]) => updateOptions({ length })}
+              min={MIN_PASSWORD_LENGTH}
+              max={MAX_PASSWORD_LENGTH}
               step={1}
               className="w-full"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-            {([
-              ['Uppercase (A-Z)', 'includeUppercase'],
-              ['Lowercase (a-z)', 'includeLowercase'],
-              ['Numbers (0-9)', 'includeNumbers'],
-              ['Symbols (!@#$...)', 'includeSymbols'],
-            ] as const).map(([label, key]) => (
+            {CHARACTER_TYPES.map(([label, key]) => (
               <div key={key} className="flex items-center justify-between">
-                <label className="text-sm">{label}</label>
+                <label htmlFor={`${id}-${key}`} className="text-sm">{label}</label>
                 <Switch
+                  id={`${id}-${key}`}
                   checked={options[key]}
-                  onCheckedChange={(checked) => {
-                    setIsManuallyEditing(false)
-                    setOptions(prev => ({ ...prev, [key]: checked }))
-                  }}
+                  // At least one character type must stay selected.
+                  disabled={options[key] && enabledTypes === 1}
+                  onCheckedChange={(checked) => updateOptions({ [key]: checked })}
                 />
               </div>
             ))}
@@ -230,25 +238,26 @@ export function PasswordGeneratorForm({ onShare }: PasswordGeneratorFormProps) {
         {isOverLimit && (
           <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-3">
             <p className="text-sm text-destructive">
-              Password exceeds maximum length of {MAX_PLAINTEXT_LENGTH.toLocaleString()} characters.
+              Password exceeds the maximum size of {MAX_PLAINTEXT_BYTES.toLocaleString()} bytes
+              (emoji and non-Latin characters count as several bytes each).
               Please shorten it before sharing.
             </p>
           </div>
         )}
 
         <div className="flex flex-col sm:flex-row gap-2 pt-4">
-          <Button onClick={generatePassword} disabled={isGenerating} className="flex-1">
-            <RefreshCw className={`h-4 w-4 mr-2 ${isGenerating ? 'animate-spin' : ''}`} />
+          <Button onClick={() => regenerate(options)} className="flex-1">
+            <RefreshCw className="h-4 w-4 mr-2" />
             Generate New
           </Button>
           <Button
             onClick={handleShare}
-            disabled={!password || isOverLimit}
+            disabled={!password || isOverLimit || isSharing}
             variant="outline"
             className="flex-1"
           >
             <Share2 className="h-4 w-4 mr-2" />
-            Create Share Link
+            {isSharing ? "Creating Link..." : "Create Share Link"}
           </Button>
         </div>
       </CardContent>

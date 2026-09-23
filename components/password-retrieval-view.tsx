@@ -1,12 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { Copy, Eye, EyeOff, Shield, AlertTriangle } from "lucide-react"
-import { 
-  importKey, 
-  decrypt, 
-  separateIvAndCiphertext, 
-  base64UrlDecode 
+import { Copy, Eye, EyeOff, Shield, TriangleAlert } from "lucide-react"
+import {
+  importKey,
+  decrypt,
+  separateIvAndCiphertext,
+  base64UrlDecode
 } from "@/lib/crypto"
 import { copyToClipboard } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -14,72 +14,86 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { useToast } from "@/components/ui/use-toast"
 
+interface RetrievalError {
+  message: string
+  /** True when the secret is still live on the server, so trying again can work. */
+  retryable: boolean
+}
+
+/** Errors whose status means the secret is gone (or the link can never work). */
+const FINAL_ERRORS: Record<number, string> = {
+  400: "This share link is invalid.",
+  404: "This secret was not found. It may have already been viewed, or the link has expired.",
+}
+
+/** Errors that happen before the secret is consumed, so it is still retrievable. */
+const RETRYABLE_ERRORS: Record<number, string> = {
+  429: "Too many requests. Please wait a minute and try again.",
+  503: "The service is temporarily unavailable. Please try again in a moment.",
+}
+
 interface PasswordRetrievalViewProps {
   secretId: string
   encryptionKey: string
+  /** Called once the secret can no longer be retrieved (success or permanent failure). */
+  onConsumed: () => void
 }
 
-export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetrievalViewProps) {
+export function PasswordRetrievalView({ secretId, encryptionKey, onConsumed }: PasswordRetrievalViewProps) {
   const [password, setPassword] = React.useState<string>("")
   const [isRevealed, setIsRevealed] = React.useState(false)
   const [isLoading, setIsLoading] = React.useState(false)
-  const [hasRetrieved, setHasRetrieved] = React.useState(false)
-  const [error, setError] = React.useState<string>("")
+  const [error, setError] = React.useState<RetrievalError | null>(null)
   const { toast } = useToast()
 
+  const fail = (message: string, retryable: boolean) => {
+    if (!retryable) onConsumed()
+    setError({ message, retryable })
+    toast({ title: "Error", description: message, variant: "destructive" })
+  }
+
   const retrievePassword = async () => {
-    if (hasRetrieved) return
-    
+    if (password || isLoading) return
+
     setIsLoading(true)
-    setError("")
+    setError(null)
 
     try {
-      // POST because retrieval is destructive — see the route handler comment.
-      const response = await fetch(`/api/retrieve/${secretId}`, { method: 'POST' })
-      
-      if (!response.ok) {
-        if (response.status === 404) {
-          throw new Error("Secret not found or already accessed")
-        } else if (response.status === 429) {
-          throw new Error("Too many requests. Please try again later.")
-        } else {
-          throw new Error("Failed to retrieve secret")
-        }
+      let response: Response
+      try {
+        // POST because retrieval is destructive — see the route handler comment.
+        response = await fetch(`/api/retrieve/${secretId}`, { method: "POST" })
+      } catch {
+        return fail("Network error. Check your connection and try again.", true)
       }
 
-      const data = await response.json()
+      if (!response.ok) {
+        const final = FINAL_ERRORS[response.status]
+        return final
+          ? fail(final, false)
+          : fail(RETRYABLE_ERRORS[response.status] ?? "Failed to retrieve the secret. Please try again.", true)
+      }
 
-      // The secret is GETDEL'd server-side before we reach here, so a decrypt
+      // The secret is GETDEL'd server-side before we get here, so a decrypt
       // failure (e.g. a key mangled in transit) means it is already consumed.
-      // WebCrypto rejects with an empty-message DOMException, so give an explicit
-      // message — otherwise the error UI would render blank and look like a no-op.
       let decryptedPassword: string
       try {
+        const { encryptedData } = await response.json()
         const cryptoKey = await importKey(encryptionKey)
-        const encryptedBuffer = base64UrlDecode(data.encryptedData)
-        const { iv, ciphertext } = separateIvAndCiphertext(encryptedBuffer)
+        const { iv, ciphertext } = separateIvAndCiphertext(base64UrlDecode(encryptedData))
         decryptedPassword = await decrypt(ciphertext, iv, cryptoKey)
       } catch {
-        throw new Error(
-          "Decryption failed — the link may be corrupted or the key is incorrect. This one-time secret has now been consumed."
+        return fail(
+          "Decryption failed — the link may be corrupted or the key is incorrect. This one-time secret has now been consumed.",
+          false
         )
       }
 
+      onConsumed()
       setPassword(decryptedPassword)
-      setHasRetrieved(true)
-
       toast({
         title: "Success!",
         description: "Password retrieved and decrypted successfully.",
-      })
-    } catch (error) {
-      const raw = error instanceof Error ? error.message : ""
-      const errorMessage = raw.trim() || "Failed to retrieve password"
-      setError(errorMessage)
-      toast({
-        title: "Error",
-        description: errorMessage,
-        variant: "destructive",
       })
     } finally {
       setIsLoading(false)
@@ -90,18 +104,11 @@ export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetri
     if (!password) return
 
     const success = await copyToClipboard(password, 60_000)
-    if (success) {
-      toast({
-        title: "Copied!",
-        description: "Password copied to clipboard.",
-      })
-    } else {
-      toast({
-        title: "Error",
-        description: "Failed to copy password to clipboard.",
-        variant: "destructive",
-      })
-    }
+    toast({
+      title: success ? "Copied!" : "Error",
+      description: success ? "Password copied to clipboard." : "Failed to copy password to clipboard.",
+      variant: success ? "default" : "destructive",
+    })
   }
 
   if (error) {
@@ -109,20 +116,25 @@ export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetri
       <Card className="w-full max-w-2xl">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-destructive">
-            <AlertTriangle className="h-5 w-5" />
+            <TriangleAlert className="h-5 w-5" />
             Error
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
           <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
-            <p className="text-sm text-destructive">{error}</p>
+            <p className="text-sm text-destructive">{error.message}</p>
           </div>
+          {error.retryable && (
+            <Button onClick={retrievePassword} disabled={isLoading} className="w-full">
+              {isLoading ? "Retrieving..." : "Try Again"}
+            </Button>
+          )}
         </CardContent>
       </Card>
     )
   }
 
-  if (!hasRetrieved) {
+  if (!password) {
     return (
       <Card className="w-full max-w-2xl">
         <CardHeader>
@@ -135,8 +147,8 @@ export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetri
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Button 
-            onClick={retrievePassword} 
+          <Button
+            onClick={retrievePassword}
             disabled={isLoading}
             className="w-full"
             size="lg"
@@ -162,6 +174,7 @@ export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetri
             type={isRevealed ? "text" : "password"}
             value={password}
             readOnly
+            aria-label="Retrieved password"
             className="font-mono"
             spellCheck={false}
             autoComplete="off"
@@ -174,6 +187,8 @@ export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetri
             variant="outline"
             size="icon"
             onClick={() => setIsRevealed(!isRevealed)}
+            title={isRevealed ? "Hide password" : "Show password"}
+            aria-label={isRevealed ? "Hide password" : "Show password"}
           >
             {isRevealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
           </Button>
@@ -181,6 +196,8 @@ export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetri
             variant="outline"
             size="icon"
             onClick={handleCopyPassword}
+            title="Copy password"
+            aria-label="Copy password"
           >
             <Copy className="h-4 w-4" />
           </Button>
@@ -188,4 +205,4 @@ export function PasswordRetrievalView({ secretId, encryptionKey }: PasswordRetri
       </CardContent>
     </Card>
   )
-} 
+}

@@ -6,12 +6,15 @@ export interface PasswordOptions {
   includeSymbols: boolean;
 }
 
-export interface PasswordStrength {
+interface PasswordStrength {
   score: number;
   label: string;
   color: string;
   feedback: string[];
 }
+
+export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 64;
 
 const UPPERCASE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const LOWERCASE = 'abcdefghijklmnopqrstuvwxyz';
@@ -37,46 +40,43 @@ function getUnbiasedRandomIndex(max: number): number {
 }
 
 export function generateSecurePassword(options: PasswordOptions): string {
-  let charset = '';
+  const sets = [
+    options.includeUppercase && UPPERCASE,
+    options.includeLowercase && LOWERCASE,
+    options.includeNumbers && NUMBERS,
+    options.includeSymbols && SYMBOLS,
+  ].filter((set): set is string => Boolean(set));
 
-  if (options.includeUppercase) charset += UPPERCASE;
-  if (options.includeLowercase) charset += LOWERCASE;
-  if (options.includeNumbers) charset += NUMBERS;
-  if (options.includeSymbols) charset += SYMBOLS;
-
-  if (charset.length === 0) {
+  if (sets.length === 0) {
     throw new Error('At least one character type must be selected');
   }
-
-  const password = new Array(options.length);
-  for (let i = 0; i < options.length; i++) {
-    password[i] = charset[getUnbiasedRandomIndex(charset.length)];
+  // The minimum also guarantees room for one character from every selected set.
+  if (
+    !Number.isInteger(options.length) ||
+    options.length < MIN_PASSWORD_LENGTH ||
+    options.length > MAX_PASSWORD_LENGTH
+  ) {
+    throw new Error(`Length must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH}`);
   }
+
+  const charset = sets.join('');
+  const chars = Array.from(
+    { length: options.length },
+    () => charset[getUnbiasedRandomIndex(charset.length)]
+  );
 
   // Guarantee at least one character from each selected type
-  const passwordArray = password.slice();
-  let position = 0;
+  sets.forEach((set, i) => {
+    chars[i] = set[getUnbiasedRandomIndex(set.length)];
+  });
 
-  if (options.includeUppercase) {
-    passwordArray[position++] = UPPERCASE[getUnbiasedRandomIndex(UPPERCASE.length)];
-  }
-  if (options.includeLowercase) {
-    passwordArray[position++] = LOWERCASE[getUnbiasedRandomIndex(LOWERCASE.length)];
-  }
-  if (options.includeNumbers) {
-    passwordArray[position++] = NUMBERS[getUnbiasedRandomIndex(NUMBERS.length)];
-  }
-  if (options.includeSymbols) {
-    passwordArray[position++] = SYMBOLS[getUnbiasedRandomIndex(SYMBOLS.length)];
-  }
-
-  // Fisher-Yates shuffle
-  for (let i = passwordArray.length - 1; i > 0; i--) {
+  // Fisher-Yates shuffle, so the guaranteed characters aren't always first
+  for (let i = chars.length - 1; i > 0; i--) {
     const j = getUnbiasedRandomIndex(i + 1);
-    [passwordArray[i], passwordArray[j]] = [passwordArray[j], passwordArray[i]];
+    [chars[i], chars[j]] = [chars[j], chars[i]];
   }
 
-  return passwordArray.join('');
+  return chars.join('');
 }
 
 export function calculatePasswordStrength(password: string): PasswordStrength {

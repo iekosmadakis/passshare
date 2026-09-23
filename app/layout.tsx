@@ -19,7 +19,7 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode
 }) {
-  // Forwarded by middleware.ts so next-themes' pre-hydration script is nonce'd
+  // Forwarded by proxy.ts so next-themes' pre-hydration script is nonce'd
   // and not blocked by the strict-dynamic CSP.
   const nonce = (await headers()).get('x-nonce') ?? undefined
 

@@ -1,6 +1,10 @@
 import type { Metadata } from 'next'
 
-/** Prevents bots/crawlers from indexing share pages or triggering secret retrieval */
+/**
+ * Keeps share pages out of search indexes (the X-Robots-Tag HTTP header is also
+ * set in next.config.ts). Crawlers can't burn a secret regardless: retrieval is
+ * a POST behind an explicit button click.
+ */
 export const metadata: Metadata = {
   robots: {
     index: false,
@@ -19,9 +23,6 @@ export const metadata: Metadata = {
     card: 'summary',
     title: 'PassShare - Secure Password',
     description: 'A secure, one-time password has been shared with you.',
-  },
-  other: {
-    'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet',
   },
 }
 

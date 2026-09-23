@@ -2,34 +2,43 @@
 
 import * as React from "react"
 import { useParams } from "next/navigation"
-import { AlertTriangle } from "lucide-react"
+import { TriangleAlert } from "lucide-react"
 import { base64UrlDecode } from "@/lib/crypto"
 import { PasswordRetrievalView } from "@/components/password-retrieval-view"
 import { PageShell } from "@/components/page-shell"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
-function ErrorCard({ title, message }: { title: string; message?: string }) {
+interface ErrorCardProps {
+  title: string
+  description: string
+  hint: string
+  message?: string
+}
+
+function ErrorCard({ title, description, hint, message }: ErrorCardProps) {
   return (
     <Card className="w-full max-w-2xl">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-destructive">
-          <AlertTriangle className="h-5 w-5" />
+          <TriangleAlert className="h-5 w-5" />
           {title}
         </CardTitle>
-        <CardDescription>
-          The share link is invalid or malformed.
-        </CardDescription>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent>
         <div className="space-y-2">
           {message && <p className="text-sm text-destructive">{message}</p>}
-          <p className="text-sm text-muted-foreground">
-            Please check the link and try again, or contact the person who shared it with you.
-          </p>
+          <p className="text-sm text-muted-foreground">{hint}</p>
         </div>
       </CardContent>
     </Card>
   )
+}
+
+const INVALID_LINK = {
+  title: "Invalid Link",
+  description: "The share link is invalid or malformed.",
+  hint: "Please check the link and try again, or contact the person who shared it with you.",
 }
 
 function LoadingCard() {
@@ -49,12 +58,15 @@ function LoadingCard() {
 }
 
 const KEY_STORAGE_PREFIX = "passshare-key:"
+/** Replaces the stashed key once the secret is gone, so a reload can say so. */
+const CONSUMED_MARKER = "consumed"
 
 export default function SharePage() {
   const params = useParams()
   const secretId = params.id as string
   const [encryptionKey, setEncryptionKey] = React.useState<string>("")
   const [error, setError] = React.useState<string>("")
+  const [consumed, setConsumed] = React.useState(false)
 
   React.useEffect(() => {
     const storageKey = secretId ? KEY_STORAGE_PREFIX + secretId : ""
@@ -67,6 +79,11 @@ export default function SharePage() {
         hash = sessionStorage.getItem(storageKey) ?? ""
       } catch {
         /* sessionStorage unavailable — fall through to the missing-key error */
+      }
+      if (hash === CONSUMED_MARKER) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL fragment and sessionStorage only exist client-side
+        setConsumed(true)
+        return
       }
     }
 
@@ -89,8 +106,10 @@ export default function SharePage() {
       }
       setEncryptionKey(hash)
 
-      // Strip the key from the address bar/history so the full capability URL is
-      // not recorded in (cloud-synced) browser history while the secret is live.
+      // Strip the key from the address bar and the current history entry, so it
+      // isn't on screen or restored with the tab. This can't erase a visit the
+      // browser already recorded: history may keep the full link until the
+      // secret is retrieved (after which the link is useless).
       if (window.location.hash) {
         window.history.replaceState(
           null,
@@ -103,17 +122,43 @@ export default function SharePage() {
     }
   }, [secretId])
 
+  // Once the secret is gone, overwrite the stashed key with a marker: the key
+  // material is dropped, and a reload shows "already retrieved". The key is
+  // kept after retryable errors, so a reload can retry while the secret is live.
+  const handleConsumed = React.useCallback(() => {
+    try {
+      sessionStorage.setItem(KEY_STORAGE_PREFIX + secretId, CONSUMED_MARKER)
+    } catch {
+      /* sessionStorage unavailable — nothing was stored */
+    }
+  }, [secretId])
+
   const content = (() => {
     if (!secretId) {
-      return <ErrorCard title="Invalid Link" />
+      return <ErrorCard {...INVALID_LINK} />
+    }
+    if (consumed) {
+      return (
+        <ErrorCard
+          title="Already Retrieved"
+          description="This secret has already been retrieved or is no longer available."
+          hint="If you still need it, ask the person who shared it to send a new link."
+        />
+      )
     }
     if (error) {
-      return <ErrorCard title="Invalid Link" message={error} />
+      return <ErrorCard {...INVALID_LINK} message={error} />
     }
     if (!encryptionKey) {
       return <LoadingCard />
     }
-    return <PasswordRetrievalView secretId={secretId} encryptionKey={encryptionKey} />
+    return (
+      <PasswordRetrievalView
+        secretId={secretId}
+        encryptionKey={encryptionKey}
+        onConsumed={handleConsumed}
+      />
+    )
   })()
 
   return (

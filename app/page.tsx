@@ -9,10 +9,17 @@ import {
   combineIvAndCiphertext,
   base64UrlEncode
 } from "@/lib/crypto"
+import { SECRET_TTL_SECONDS } from "@/lib/constants"
 import { PageShell } from "@/components/page-shell"
 import { PasswordGeneratorForm } from "@/components/password-generator-form"
 import { ShareLinkDisplay } from "@/components/share-link-display"
 import { useToast } from "@/components/ui/use-toast"
+
+const SHARE_ERRORS: Record<number, string> = {
+  413: "The password is too large to share.",
+  429: "Rate limit exceeded. Please try again later.",
+  503: "The service is temporarily unavailable. Please try again in a moment.",
+}
 
 export default function HomePage() {
   const [shareUrl, setShareUrl] = React.useState<string>("")
@@ -31,13 +38,12 @@ export default function HomePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ encryptedData }),
+      }).catch(() => {
+        throw new Error('Network error. Check your connection and try again.')
       })
 
       if (!response.ok) {
-        if (response.status === 429) {
-          throw new Error('Rate limit exceeded. Please try again later.')
-        }
-        throw new Error('Failed to create share link')
+        throw new Error(SHARE_ERRORS[response.status] ?? 'Failed to create share link')
       }
 
       const { id } = await response.json()
@@ -75,7 +81,7 @@ export default function HomePage() {
 
             <PasswordGeneratorForm onShare={handleShare} />
 
-            <div className="grid md:grid-cols-3 gap-6 max-w-4xl w-full mt-16">
+            <div className="grid md:grid-cols-3 gap-6 max-w-4xl w-full">
               <div className="text-center space-y-2">
                 <div className="p-3 bg-green-100 dark:bg-green-900/20 rounded-full w-fit mx-auto">
                   <Shield className="h-6 w-6 text-green-600 dark:text-green-400" />
@@ -102,7 +108,7 @@ export default function HomePage() {
                 </div>
                 <h3 className="font-semibold">Auto-Expiry</h3>
                 <p className="text-sm text-muted-foreground">
-                  All links automatically expire after 24 hours for additional security.
+                  All links automatically expire after {SECRET_TTL_SECONDS / 3600} hours for additional security.
                 </p>
               </div>
             </div>

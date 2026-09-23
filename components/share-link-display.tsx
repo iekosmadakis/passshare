@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { Copy, ExternalLink, QrCode } from "lucide-react"
+import { Copy, ExternalLink, QrCode, X } from "lucide-react"
+import { SECRET_TTL_SECONDS } from "@/lib/constants"
 import { copyToClipboard, formatTimeRemaining } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -15,7 +16,7 @@ interface ShareLinkDisplayProps {
 
 export function ShareLinkDisplay({ shareUrl, onClose }: ShareLinkDisplayProps) {
   const [qrCodeDataUrl, setQrCodeDataUrl] = React.useState<string>("")
-  const [timeRemaining, setTimeRemaining] = React.useState<number>(24 * 60 * 60) // 24 hours in seconds
+  const [timeRemaining, setTimeRemaining] = React.useState<number>(SECRET_TTL_SECONDS)
   const [showQR, setShowQR] = React.useState(false)
   const { toast } = useToast()
 
@@ -84,8 +85,8 @@ export function ShareLinkDisplay({ shareUrl, onClose }: ShareLinkDisplayProps) {
       <CardHeader>
         <CardTitle className="flex items-center justify-between">
           Share Link Created
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            ✕
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">
+            <X className="h-4 w-4" />
           </Button>
         </CardTitle>
         <CardDescription>
@@ -96,9 +97,10 @@ export function ShareLinkDisplay({ shareUrl, onClose }: ShareLinkDisplayProps) {
       <CardContent className="space-y-6">
         {/* Share URL */}
         <div className="space-y-2">
-          <label className="text-sm font-medium">Share URL</label>
+          <label htmlFor="share-url" className="block text-sm font-medium">Share URL</label>
           <div className="flex gap-2">
             <Input
+              id="share-url"
               value={shareUrl}
               readOnly
               className="font-mono text-sm"
@@ -114,6 +116,7 @@ export function ShareLinkDisplay({ shareUrl, onClose }: ShareLinkDisplayProps) {
               size="icon"
               onClick={handleCopyLink}
               title="Copy link"
+              aria-label="Copy link"
             >
               <Copy className="h-4 w-4" />
             </Button>
@@ -122,6 +125,7 @@ export function ShareLinkDisplay({ shareUrl, onClose }: ShareLinkDisplayProps) {
               size="icon"
               onClick={handleOpenLink}
               title="Open link"
+              aria-label="Open link"
             >
               <ExternalLink className="h-4 w-4" />
             </Button>
@@ -162,7 +166,7 @@ export function ShareLinkDisplay({ shareUrl, onClose }: ShareLinkDisplayProps) {
             <li>• The password is encrypted client-side before being sent to the server</li>
             <li>• The encryption key is embedded in the URL fragment and never sent to the server</li>
             <li>• The link can only be accessed once - it will be destroyed after viewing</li>
-            <li>• The link will automatically expire in 24 hours</li>
+            <li>• The link will automatically expire in {SECRET_TTL_SECONDS / 3600} hours</li>
             <li>• The server never sees your unencrypted password</li>
           </ul>
         </div>

@@ -9,8 +9,8 @@ interface PageShellProps {
 
 export function PageShell({ children }: PageShellProps) {
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900">
-      <div className="container mx-auto px-4 py-8">
+    <div className="min-h-screen bg-linear-to-br from-blue-50 via-white to-purple-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900">
+      <div className="mx-auto w-full max-w-[1400px] px-4 py-8">
         <header className="flex items-center justify-between mb-12">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-primary/10 rounded-lg">
