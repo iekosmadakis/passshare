@@ -47,8 +47,10 @@ const nextConfig: NextConfig = {
   // Don't let `next dev` generate AGENTS.md / CLAUDE.md in the project root.
   agentRules: false,
   // This app never uses next/image (the QR code is a plain <img> with a data URL),
-  // so turn the optimizer off to remove the /_next/image endpoint — and with it
-  // the sharp/libvips image-decoding attack surface — from the deployment.
+  // so turn the optimizer off: Next's server then answers /_next/image with a 404
+  // and never decodes images with sharp/libvips. On Vercel that route is handled by
+  // Vercel's image service instead, which (with no remotePatterns) only resizes
+  // images from this app itself, never third-party URLs.
   images: { unoptimized: true },
   async headers() {
     return [
