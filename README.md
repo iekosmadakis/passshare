@@ -16,7 +16,7 @@ PassShare implements a **zero-knowledge security model** where the server never 
 - **CSRF Protection**: Fetch Metadata (`Sec-Fetch-Site`) and Origin validation on every API request
 - **Destructive Retrieval Is a POST**: Link previews, crawlers, and URL scanners can't burn a secret just by touching its URL
 - **Input Validation**: Byte-size limits enforced before request bodies are buffered, plus format validation on all inputs
-- **Secure Headers**: Per-request nonce-based Content Security Policy (`strict-dynamic`, no `unsafe-eval`), HSTS, X-Frame-Options, Referrer-Policy, Cross-Origin-Opener-Policy, and Cross-Origin-Resource-Policy
+- **Secure Headers**: Per-request nonce-based Content Security Policy on pages (`strict-dynamic`, no `unsafe-eval`) and a locked-down `default-src 'none'` policy on API responses, plus HSTS, X-Frame-Options, Referrer-Policy, Cross-Origin-Opener-Policy, and Cross-Origin-Resource-Policy
 - **Key Hygiene**: The encryption key is removed from the address bar as soon as the share page reads it (a visit the browser already recorded in its history can still hold the full link until the secret is retrieved — retrieve promptly, or open links in a private window)
 
 ### Encryption Process
@@ -79,7 +79,7 @@ ALLOWED_ORIGINS=https://passshare.example.com
 
 ## 🏗️ Local Development
 
-Requires **Node.js 24** (see `engines` in `package.json`). Sharing and retrieving
+Requires **Node.js 26** (see `engines` in `package.json`). Sharing and retrieving
 need a Redis database: copy `.env.example` to `.env.local` and fill in the
 credentials (a free Upstash database works).
 

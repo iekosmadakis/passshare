@@ -38,7 +38,8 @@ const securityHeaders = [
     key: 'Cross-Origin-Resource-Policy',
     value: 'same-origin',
   },
-  // Content-Security-Policy is set per request (with a nonce) in proxy.ts.
+  // Content-Security-Policy is set per request (with a nonce) in proxy.ts for
+  // pages, and statically for /api/* below.
 ]
 
 const nextConfig: NextConfig = {
@@ -54,6 +55,12 @@ const nextConfig: NextConfig = {
       {
         source: '/(.*)',
         headers: securityHeaders,
+      },
+      {
+        // API routes are outside proxy.ts (see its matcher). Their JSON
+        // responses never render, so the policy lets nothing load at all.
+        source: '/api/:path+',
+        headers: [{ key: 'Content-Security-Policy', value: "default-src 'none'; frame-ancestors 'none'" }],
       },
       {
         // Share links must never be indexed or cached by crawlers.

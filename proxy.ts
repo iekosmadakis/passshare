@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 
 /**
- * Emits a per-request, nonce-based Content-Security-Policy on every response.
+ * Emits a per-request, nonce-based Content-Security-Policy on every page.
  *
  * script-src uses 'strict-dynamic' + a fresh nonce, so only scripts this app
  * explicitly trusts (Next's own bootstrap, which inherits the nonce) can run.
@@ -39,7 +39,9 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except static assets — including /api, so that even the HTML
-  // 404 page served for an unknown /api/* URL carries the CSP.
-  matcher: ['/((?!_next/static|favicon.ico|icon.png).*)'],
+  // Pages only. /api/* is left out on purpose: whenever proxy runs, Next buffers
+  // the whole request body in memory (up to 10 MB) before the route handler sees
+  // it, which would defeat the API's own byte limits. API responses get a static
+  // CSP in next.config.ts instead; static assets need no per-request policy.
+  matcher: ['/((?!api/|_next/static|favicon.ico|icon.png).*)'],
 }
